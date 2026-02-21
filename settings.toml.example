@@ -1,0 +1,6 @@
+CIRCUITPY_WIFI_SSID = "your_wifi"
+CIRCUITPY_WIFI_PASSWORD = "your_password"
+OPENWEATHER_API_KEY = "your_key"
+OPENWEATHER_LAT = "43.6459328"
+OPENWEATHER_LON = "-79.4024385"
+TTC_STOP = "queen_and_augusta"

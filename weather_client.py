@@ -1,0 +1,51 @@
+from os import getenv
+import json 
+
+class WeatherClient:    
+    def __init__(self, requests):
+        self.url = f"https://api.openweathermap.org/data/2.5/weather?lat={getenv('OPENWEATHER_LAT')}&lon={getenv('OPENWEATHER_LON')}&appid={getenv('OPENWEATHER_API_KEY')}&units=metric"
+        self.requests = requests
+        self.icon = "sun.bmp"
+        self.temp_in_deg = None
+
+        self.update_weather()
+        
+    def update_weather(self):
+        try:
+            resp = self.requests.get(self.url)
+            data = json.loads(resp.text)
+            resp.close()
+        except Exception as e:
+            print("Weather fetch failed:", e)
+            return
+
+        self.temp_in_deg = data["main"]["feels_like"]
+
+        for item in data["weather"]:
+            print("seeing item", item)
+
+            condition = item["main"]
+            if condition == "Snow":
+                snow = data["snow"]["1h"]
+
+                if snow > 0.2:
+                    self.icon = "snow_sprite.bmp"
+            if condition == "Clouds":
+                clouds = data["clouds"]["all"]
+
+                if clouds > 70:
+                    self.icon = "cloudy.bmp"
+                elif clouds > 20:
+                    self.icon = "partly_cloudy.bmp"
+            if condition in ("Rain", "Thunderstorm", "Drizzle"):
+                rain = data["rain"]["1h"]
+            
+                if rain > 0.3:
+                    self.icon = "rain_sprite.bmp"
+                elif data["clouds"]["all"] > 50:
+                    self.icon = "cloudy.bmp"
+            if condition == "Clear":
+                self.icon = "sun.bmp"
+
+                if data["dt"] > data["sys"]["sunset"]:
+                    self.icon = "night.bmp"
