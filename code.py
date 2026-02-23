@@ -88,30 +88,55 @@ matrix = rgbmatrix.RGBMatrix(
 
 display = framebufferio.FramebufferDisplay(matrix)
 
+def is_510_time():
+    now = time.localtime()
+    if now.tm_hour >= 6 and now.tm_hour < 9:
+        return True
+    return False
+
+def fetch_and_update(ttc, dashboard, route):
+    if route == "510":
+        ttc.get_preds("N")
+        dashboard.update_times(ttc.preds["N"], [])
+    else:
+        ttc.get_preds("E")
+        ttc.get_preds("W")
+        dashboard.update_times(ttc.preds["W"], ttc.preds["E"])
+
 dashboard = Dashboard(display)
 ttc = TTCClient(requests)
 
-ttc.get_preds("E")
-ttc.get_preds("W")
+current_route = "510" if is_510_time() else "501"
+dashboard.update_route(current_route)
+fetch_and_update(ttc, dashboard, current_route)
 
 weather = WeatherClient(requests)
 dashboard.update_weather(weather.icon, weather.temp_in_deg)
 
-dashboard.update_times(ttc.east_bound_predictions, ttc.west_bound_predictions)
 dashboard.fade_in()
 
 last_fetch = time.monotonic()
 last_weather_fetch = time.monotonic()
+wait_time = 60
 
 while True:
     dashboard.tick()
     time.sleep(0.15)
 
-    if time.monotonic() - last_fetch > 60:
-        ttc.get_preds("E")
-        ttc.get_preds("W")
-        dashboard.update_times(ttc.east_bound_predictions, ttc.west_bound_predictions)
+    if time.monotonic() - last_fetch > wait_time:
+        route = "510" if is_510_time() else "501"
+        if route != current_route:
+            dashboard.update_route(route)
+            current_route = route
+        fetch_and_update(ttc, dashboard, current_route)
         last_fetch = time.monotonic()
+
+        if any(int(pred["seconds"]) < 60 for preds in ttc.preds.values() for pred in preds):
+            wait_time = 20
+        elif any(int(pred["minutes"]) <= 2 for preds in ttc.preds.values() for pred in preds):
+            wait_time = 30
+        else:
+            wait_time = 60
 
     if time.monotonic() - last_weather_fetch > 300:  # every 5 min
         weather.update_weather()

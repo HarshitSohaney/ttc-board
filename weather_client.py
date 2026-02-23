@@ -20,16 +20,20 @@ class WeatherClient:
             return
 
         self.temp_in_deg = data["main"]["feels_like"]
+        self.icon = "sun.bmp"
+        json_formatted_str = json.dumps(data)
+
+        print(json_formatted_str)
 
         for item in data["weather"]:
             print("seeing item", item)
 
             condition = item["main"]
-            if condition == "Snow":
-                snow = data["snow"]["1h"]
+            if condition == "Clear":
+                self.icon = "sun.bmp"
 
-                if snow > 0.2:
-                    self.icon = "snow_sprite.bmp"
+                if data["dt"] > data["sys"]["sunset"]:
+                    self.icon = "night.bmp"
             if condition == "Clouds":
                 clouds = data["clouds"]["all"]
 
@@ -38,14 +42,14 @@ class WeatherClient:
                 elif clouds > 20:
                     self.icon = "partly_cloudy.bmp"
             if condition in ("Rain", "Thunderstorm", "Drizzle"):
-                rain = data["rain"]["1h"]
-            
+                rain = data.get("rain", {}).get("1h", 0)
+
                 if rain > 0.3:
                     self.icon = "rain_sprite.bmp"
                 elif data["clouds"]["all"] > 50:
                     self.icon = "cloudy.bmp"
-            if condition == "Clear":
-                self.icon = "sun.bmp"
+            if condition == "Snow":
+                snow = data.get("snow", {}).get("1h", 0)
 
-                if data["dt"] > data["sys"]["sunset"]:
-                    self.icon = "night.bmp"
+                if snow > 0.2:
+                    self.icon = "snow_sprite.bmp"

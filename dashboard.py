@@ -20,40 +20,48 @@ class Dashboard:
         self.group.append(ttc_grid)
 
         # Route label below logo
-        route_label = label.Label(
-            terminalio.FONT, text="501", color=0xFF0000, x=1, y=28
+        self.route_label = label.Label(
+            terminalio.FONT, text="501", color=0xFF0000, x=4, y=18
         )
-        self.group.append(route_label)
+        self.group.append(self.route_label)
 
         # Direction labels
-        w_label = label.Label(
+        self.dir1_label = label.Label(
             terminalio.FONT, text="W", color=0xFF0000, x=1, y=40
         )
-        self.group.append(w_label)
+        self.group.append(self.dir1_label)
 
-        e_label = label.Label(
+        self.dir2_label = label.Label(
             terminalio.FONT, text="E", color=0xFF0000, x=1, y=52
         )
-        self.group.append(e_label)
+        self.group.append(self.dir2_label)
 
         # Pre-create time labels with placeholder text
         self.w_time1 = label.Label(
-            terminalio.FONT, text="--", color=0xFFFFFF, x=10, y=40
+            terminalio.FONT, text="--", color=0xFFFFFF, x=7, y=40
         )
         self.w_time2 = label.Label(
-            terminalio.FONT, text="--", color=0xFFFFFF, x=32, y=40
+            terminalio.FONT, text="--", color=0xFFFFFF, x=26, y=40
+        )
+        self.w_time3 = label.Label(
+            terminalio.FONT, text="--", color=0xFFFFFF, x=45, y=40
         )
         self.e_time1 = label.Label(
-            terminalio.FONT, text="--", color=0xFFFFFF, x=10, y=52
+            terminalio.FONT, text="--", color=0xFFFFFF, x=7, y=52
         )
         self.e_time2 = label.Label(
-            terminalio.FONT, text="--", color=0xFFFFFF, x=32, y=52
+            terminalio.FONT, text="--", color=0xFFFFFF, x=26, y=52
+        )
+        self.e_time3 = label.Label(
+            terminalio.FONT, text="--", color=0xFFFFFF, x=45, y=52
         )
 
         self.group.append(self.w_time1)
         self.group.append(self.w_time2)
+        self.group.append(self.w_time3)
         self.group.append(self.e_time1)
         self.group.append(self.e_time2)
+        self.group.append(self.e_time3)
 
         # Weather widgets
         sun_bmp = displayio.OnDiskBitmap("/bmps/sun.bmp")
@@ -62,7 +70,7 @@ class Dashboard:
         self.weather_icon_index = len(self.group) - 1
 
         self.temp_label = label.Label(
-            terminalio.FONT, text="--", color=0xFFFFFF, x=28, y=10
+            terminalio.FONT, text="--", color=0xFFFFFF, x=30, y=10
         )
         self.group.append(self.temp_label)
         self.temp_label_index = len(self.group) - 1
@@ -71,16 +79,38 @@ class Dashboard:
         self.num_frames = 1
         self.current_frame = 0
 
-    def update_times(self, east_preds, west_preds):
-        if len(west_preds) >= 1:
-            self.w_time1.text = west_preds[0]["minutes"] + "m"
-        if len(west_preds) >= 2:
-            self.w_time2.text = west_preds[1]["minutes"] + "m"
+    def _fmt_time(self, minutes_str):
+        mins = int(minutes_str)
+        if mins >= 100:
+            return str(mins // 60) + "h"
+        return minutes_str + "m"
 
-        if len(east_preds) >= 1:
-            self.e_time1.text = east_preds[0]["minutes"] + "m"
-        if len(east_preds) >= 2:
-            self.e_time2.text = east_preds[1]["minutes"] + "m"
+    def update_route(self, route):
+        self.route_label.text = route
+        if route == "510":
+            self.dir1_label.text = "N"
+            self.dir2_label.text = ""
+            self.e_time2.text = ""
+            self.e_time1.text = ""
+            self.e_time3.text = ""
+        else:
+            self.dir1_label.text = "W"
+            self.dir2_label.text = "E"
+
+    def update_times(self, dir1_preds, dir2_preds):
+        if len(dir1_preds) >= 1:
+            self.w_time1.text = self._fmt_time(dir1_preds[0]["minutes"])
+        if len(dir1_preds) >= 2:
+            self.w_time2.text = self._fmt_time(dir1_preds[1]["minutes"])
+        if len(dir1_preds) >= 3:
+            self.w_time3.text = self._fmt_time(dir1_preds[2]["minutes"])
+
+        if len(dir2_preds) >= 1:
+            self.e_time1.text = self._fmt_time(dir2_preds[0]["minutes"])
+        if len(dir2_preds) >= 2:
+            self.e_time2.text = self._fmt_time(dir2_preds[1]["minutes"])
+        if len(dir2_preds) >= 3:
+            self.e_time3.text = self._fmt_time(dir2_preds[2]["minutes"])
 
     def fade_in(self):
         import time

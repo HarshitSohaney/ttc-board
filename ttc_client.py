@@ -4,39 +4,27 @@ class TTCClient:
     def __init__(self, requests):
         self.requests = requests
 
-        self.east_url = "https://retro.umoiq.com/service/publicJSONFeed?command=predictions&a=ttc&r=501&s=8269"
-        self.west_url = "https://retro.umoiq.com/service/publicJSONFeed?command=predictions&a=ttc&r=501&s=3624"
+        self.url_map = {
+            "E": "https://retro.umoiq.com/service/publicJSONFeed?command=predictions&a=ttc&r=501&s=8269",
+            "W": "https://retro.umoiq.com/service/publicJSONFeed?command=predictions&a=ttc&r=501&s=3624",
+            "N": "https://retro.umoiq.com/service/publicJSONFeed?command=predictions&a=ttc&r=510&s=7582",
+            "S": "https://retro.umoiq.com/service/publicJSONFeed?command=predictions&a=ttc&r=510&s=9203",
+        }
 
-        self.east_bound_predictions = []
-        self.west_bound_predictions = []
+        self.preds = {"E": [], "W": [], "N": [], "S": []}
 
     def get_preds(self, direction):
-        if direction == "W":
-            try:
-                resp = self.requests.get(self.west_url)
-                data = json.loads(resp.text)
-                resp.close()
-            except Exception as e:
-                print("TTC fetch failed:", e)
+        try:
+            resp = self.requests.get(self.url_map[direction])
+            data = json.loads(resp.text)
+            resp.close()
+        except Exception as e:
+            print("TTC fetch failed:", e)
+            return
 
-            self.west_bound_predictions = []
-            for pred in data["predictions"]["direction"]["prediction"]:
-                self.west_bound_predictions.append({
-                    "minutes": pred["minutes"],
-                    "seconds": pred["seconds"]
-                })
-
-        elif direction == "E":
-            try:
-                resp = self.requests.get(self.east_url)
-                data = json.loads(resp.text)
-                resp.close()
-            except Exception as e:
-                print("TTC fetch failed:", e)
-
-            self.east_bound_predictions = []
-            for pred in data["predictions"]["direction"]["prediction"]:
-                self.east_bound_predictions.append({
-                    "minutes": pred["minutes"],
-                    "seconds": pred["seconds"]
-                })
+        self.preds[direction] = []
+        for pred in data["predictions"]["direction"]["prediction"]:
+            self.preds[direction].append({
+                "minutes": pred["minutes"],
+                "seconds": pred["seconds"]
+            })
