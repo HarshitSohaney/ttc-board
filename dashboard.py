@@ -1,6 +1,6 @@
 import displayio
 import terminalio
-from adafruit_display_text import label
+from adafruit_display_text import label, bitmap_label
 
 
 class Dashboard:
@@ -79,11 +79,22 @@ class Dashboard:
         self.num_frames = 1
         self.current_frame = 0
 
+        # Message queue
+        self.message_label = bitmap_label.Label(
+            terminalio.FONT, text="", color=0xFFFF00,
+            x=0, y=27, max_characters=10, animate_time=0.3
+        )
+
+        self.group.append(self.message_label)
+
     def _fmt_time(self, minutes_str):
         mins = int(minutes_str)
         if mins >= 100:
             return str(mins // 60) + "h"
         return minutes_str + "m"
+
+    def update_message(self, text):
+        self.message_label.text = text
 
     def update_route(self, route):
         self.route_label.text = route
@@ -119,9 +130,10 @@ class Dashboard:
             time.sleep(0.05)
 
     def tick(self):
-      if self.animated:
-          self.current_frame = (self.current_frame + 1) % self.num_frames
-          self.weather_grid[0] = self.current_frame
+        self.message_label.update()
+        if self.animated:
+            self.current_frame = (self.current_frame + 1) % self.num_frames
+            self.weather_grid[0] = self.current_frame
 
     def update_weather(self, new_icon, new_temp):
         new_bmp = displayio.OnDiskBitmap(f"/bmps/{new_icon}")
