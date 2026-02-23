@@ -34,22 +34,23 @@ class WeatherClient:
 
                 if data["dt"] > data["sys"]["sunset"]:
                     self.icon = "night.bmp"
-            if condition == "Clouds":
+            
+            arethereclouds = data.get("clouds", {})
+            if condition == "Clouds" or arethereclouds != {}:
                 clouds = data["clouds"]["all"]
 
                 if clouds > 70:
                     self.icon = "cloudy.bmp"
-                elif clouds > 20:
+                elif clouds > 40:
                     self.icon = "partly_cloudy.bmp"
             if condition in ("Rain", "Thunderstorm", "Drizzle"):
                 rain = data.get("rain", {}).get("1h", 0)
 
-                if rain > 0.3:
+                if rain >= 0.1:
                     self.icon = "rain_sprite.bmp"
                 elif data["clouds"]["all"] > 50:
                     self.icon = "cloudy.bmp"
             if condition == "Snow":
                 snow = data.get("snow", {}).get("1h", 0)
 
-                if snow > 0.2:
-                    self.icon = "snow_sprite.bmp"
+                self.icon = "snow_sprite.bmp"
