@@ -1,4 +1,3 @@
-import json
 import time
 
 
@@ -44,6 +43,7 @@ class MessageQueue:
         self.filepath = path
         self.messages = []
         self._next_id = 0
+        self.force_message = None
 
         self._load()
 
@@ -126,6 +126,11 @@ class MessageQueue:
         return result
 
     def get_active(self, now):
+        if self.force_message:
+            if now < self.force_message.end_time:
+                return self.force_message.to_dict()
+            self.force_message = None
+
         # prune expired messages from the front
         while self.messages and self.messages[0].end_time <= now:
             self.messages.pop(0)
@@ -134,3 +139,11 @@ class MessageQueue:
         if self.messages and self.messages[0].start_time <= now:
             return self.messages[0].to_dict()
         return None
+
+    def force(self, text, duration):
+        start = time.time()
+        end = start + duration
+
+        self.force_message = Message("f", text, start, end)
+
+        return self.force_message.to_dict()

@@ -22,8 +22,11 @@ import wifi
 import socketpool
 
 import ssl
+import hashlib
 import adafruit_requests
 import adafruit_connection_manager
+from adafruit_httpserver import Server, Request, Response
+from message_queue import MessageQueue
 
 # Get WiFi details, ensure these are setup in settings.toml
 ssid = getenv("CIRCUITPY_WIFI_SSID")
@@ -37,7 +40,6 @@ if None in [ssid, password]:
         "at a minimum."
     )
 
-print("got ssid and password", ssid, password)
 print("Connecting to WiFi")
 
 #  connect to your SSID
@@ -57,6 +59,17 @@ rtc.RTC().datetime = ntp.datetime
 print("Time set:", ntp.datetime)
 
 requests = adafruit_requests.Session(pool, ssl_context=ssl.create_default_context())
+
+server = Server(pool, debug=True)
+mq = MessageQueue()
+message_passcode_hash = getenv("MESSAGE_PASSCODE_HASH")
+
+def check_passcode(body):
+    passcode = body.get("passcode", "")
+    h = hashlib.new("sha256")
+    h.update(passcode.encode())
+    hex_str = "".join("{:02x}".format(b) for b in h.digest())
+    return hex_str == message_passcode_hash
 
 # Release any existing displays
 displayio.release_displays()
@@ -115,11 +128,86 @@ dashboard.update_weather(weather.icon, weather.temp_in_deg)
 
 dashboard.fade_in()
 
+@server.route("/message", methods=["POST"])
+def post_message(request: Request):
+    body = request.json()
+
+    if not check_passcode(body):
+        return Response(request, json.dumps({"error": "unauthorized"}), content_type="application/json", status=(401, "Unauthorized"))
+
+    # Force message: display immediately for a duration
+    if body.get("force"):
+        duration = body.get("duration")
+        text = body.get("message")
+        if not text or not duration:
+            return Response(request, json.dumps({"error": "force requires 'message' and 'duration'"}), content_type="application/json", status=(400, "Bad Request"))
+        msg = mq.force(text, int(duration))
+        return Response(request, json.dumps(msg), content_type="application/json", status=(201, "Created"))
+
+    # Scheduled message
+    text = body.get("message")
+    start = body.get("start")
+    end = body.get("end")
+    if not all([text, start, end]):
+        return Response(request, json.dumps({"error": "missing 'message', 'start', or 'end'"}), content_type="application/json", status=(400, "Bad Request"))
+
+    try:
+        msg, conflict = mq.add(text, start, end)
+    except ValueError as e:
+        return Response(request, json.dumps({"error": str(e)}), content_type="application/json", status=(400, "Bad Request"))
+
+    if conflict:
+        return Response(request, json.dumps({"error": "overlap", "conflict": conflict}), content_type="application/json", status=(409, "Conflict"))
+
+    return Response(request, json.dumps(msg), content_type="application/json", status=(201, "Created"))
+
+@server.route("/messages", methods=["GET"])
+def get_messages(request: Request):
+    messages = mq.get_all()
+    return Response(request, json.dumps({"messages": messages, "count": len(messages)}), content_type="application/json", status=(200, "OK"))
+
+@server.route("/message", methods=["DELETE"])
+def delete_message(request: Request):
+    body = request.json()
+
+    if not check_passcode(body):
+        return Response(request, json.dumps({"error": "unauthorized"}), content_type="application/json", status=(401, "Unauthorized"))
+
+    msg_id = body.get("id")
+    if not msg_id:
+        return Response(request, json.dumps({"error": "missing 'id'"}), content_type="application/json", status=(400, "Bad Request"))
+
+    removed = mq.delete(msg_id)
+    if not removed:
+        return Response(request, json.dumps({"error": "not found"}), content_type="application/json", status=(404, "Not Found"))
+
+    return Response(request, json.dumps({"deleted": removed["id"]}), content_type="application/json", status=(200, "OK"))
+
+server.start(str(wifi.radio.ipv4_address))
+print("Server listening at", wifi.radio.ipv4_address)
+
+current_message_id = None
+current_message_text = None
 last_fetch = time.monotonic()
 last_weather_fetch = time.monotonic()
 wait_time = 60
 
 while True:
+    try:
+        server.poll()
+    except OSError as e:
+        print("[server] error:", e)
+
+    active = mq.get_active(time.time())
+    if active and (active["id"] != current_message_id or active["text"] != current_message_text):
+        dashboard.update_message(active["text"])
+        current_message_id = active["id"]
+        current_message_text = active["text"]
+    elif not active and current_message_id:
+        dashboard.update_message("")
+        current_message_id = None
+        current_message_text = None
+
     dashboard.tick()
     time.sleep(0.15)
 
