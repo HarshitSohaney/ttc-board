@@ -8,8 +8,8 @@ class Dashboard:
         self.display = display
         self.display.brightness = 0
 
-        self.group = displayio.Group()
-        self.display.root_group = self.group
+        self.dashboard_group = displayio.Group()
+        self.display.root_group = self.dashboard_group
 
         # TTC logo - top left
         ttc_logo_bmp = displayio.OnDiskBitmap("/bmps/Ttc 3.bmp")
@@ -17,24 +17,24 @@ class Dashboard:
             ttc_logo_bmp, pixel_shader=ttc_logo_bmp.pixel_shader,
             x=3
         )
-        self.group.append(ttc_grid)
+        self.dashboard_group.append(ttc_grid)
 
         # Route label below logo
         self.route_label = label.Label(
             terminalio.FONT, text="501", color=0xFF0000, x=4, y=18
         )
-        self.group.append(self.route_label)
+        self.dashboard_group.append(self.route_label)
 
         # Direction labels
         self.dir1_label = label.Label(
             terminalio.FONT, text="W", color=0xFF0000, x=1, y=40
         )
-        self.group.append(self.dir1_label)
+        self.dashboard_group.append(self.dir1_label)
 
         self.dir2_label = label.Label(
             terminalio.FONT, text="E", color=0xFF0000, x=1, y=52
         )
-        self.group.append(self.dir2_label)
+        self.dashboard_group.append(self.dir2_label)
 
         # Pre-create time labels with placeholder text
         self.w_time1 = label.Label(
@@ -56,24 +56,24 @@ class Dashboard:
             terminalio.FONT, text="--", color=0xFFFFFF, x=45, y=52
         )
 
-        self.group.append(self.w_time1)
-        self.group.append(self.w_time2)
-        self.group.append(self.w_time3)
-        self.group.append(self.e_time1)
-        self.group.append(self.e_time2)
-        self.group.append(self.e_time3)
+        self.dashboard_group.append(self.w_time1)
+        self.dashboard_group.append(self.w_time2)
+        self.dashboard_group.append(self.w_time3)
+        self.dashboard_group.append(self.e_time1)
+        self.dashboard_group.append(self.e_time2)
+        self.dashboard_group.append(self.e_time3)
 
         # Weather widgets
         sun_bmp = displayio.OnDiskBitmap("/bmps/sun.bmp")
         self.weather_grid = displayio.TileGrid(sun_bmp, pixel_shader=sun_bmp.pixel_shader, x=47, y=2)
-        self.group.append(self.weather_grid)
-        self.weather_icon_index = len(self.group) - 1
+        self.dashboard_group.append(self.weather_grid)
+        self.weather_icon_index = len(self.dashboard_group) - 1
 
         self.temp_label = label.Label(
             terminalio.FONT, text="--", color=0xFFFFFF, x=30, y=10
         )
-        self.group.append(self.temp_label)
-        self.temp_label_index = len(self.group) - 1
+        self.dashboard_group.append(self.temp_label)
+        self.temp_label_index = len(self.dashboard_group) - 1
 
         self.animated = False
         self.num_frames = 1
@@ -85,7 +85,56 @@ class Dashboard:
             x=0, y=27, max_characters=10, animate_time=0.3
         )
 
-        self.group.append(self.message_label)
+        self.dashboard_group.append(self.message_label)
+
+        # Night mode group
+        self.night_group = displayio.Group()
+        night_bmp = displayio.OnDiskBitmap("/bmps/night.bmp")
+        night_grid = displayio.TileGrid(
+            night_bmp, pixel_shader=night_bmp.pixel_shader,
+            x=25, y=25  # center 14x14 on 64x64
+        )
+        self.night_group.append(night_grid)
+
+        # Spotify mode group
+        self.spotify_group = displayio.Group()
+        palette = displayio.Palette(1)
+        palette[0] = 0x000000
+        bmp = displayio.Bitmap(1, 1, 1)
+        self._spotify_grid = displayio.TileGrid(bmp, pixel_shader=palette)
+        self.spotify_group.append(self._spotify_grid)
+
+    def update_album_art(self, bmp_data):
+        """Parse raw 64x64 256-color BMP bytes and display in-memory."""
+        # Parse palette from BMP (starts at offset 54, 256 entries of 4 bytes BGRA)
+        # Floor near-black to pure black (red LEDs are brighter, causing tint)
+        # Boost saturation for lighter colors
+        sat = 1.4
+        black_floor = 20
+        palette = displayio.Palette(256)
+        for i in range(256):
+            off = 54 + i * 4
+            b, g, r = bmp_data[off], bmp_data[off + 1], bmp_data[off + 2]
+            if max(r, g, b) < black_floor:
+                r, g, b = 0, 0, 0
+            else:
+                avg = (r + g + b) // 3
+                if avg > 40:
+                    r = min(255, max(0, int(avg + (r - avg) * sat)))
+                    g = min(255, max(0, int(avg + (g - avg) * sat)))
+                    b = min(255, max(0, int(avg + (b - avg) * sat)))
+            palette[i] = (r << 16) | (g << 8) | b
+
+        # Parse pixel data (starts at offset 1078, bottom-up, 1 byte per pixel)
+        bmp = displayio.Bitmap(64, 64, 256)
+        for y in range(64):
+            src_row = 1078 + (63 - y) * 64  # BMP is bottom-up
+            for x in range(64):
+                bmp[x, y] = bmp_data[src_row + x]
+
+        new_grid = displayio.TileGrid(bmp, pixel_shader=palette, x=0, y=0)
+        self.spotify_group[0] = new_grid
+        self._spotify_grid = new_grid
 
     def _fmt_time(self, minutes_str):
         mins = int(minutes_str)
@@ -148,6 +197,6 @@ class Dashboard:
             grid = displayio.TileGrid(new_bmp, pixel_shader=new_bmp.pixel_shader, x=47, y=2)
             self.animated = False
 
-        self.group[self.weather_icon_index] = grid
+        self.dashboard_group[self.weather_icon_index] = grid
         self.weather_grid = grid
         self.temp_label.text = str(round(new_temp))

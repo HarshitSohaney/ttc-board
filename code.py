@@ -192,41 +192,117 @@ last_fetch = time.monotonic()
 last_weather_fetch = time.monotonic()
 wait_time = 60
 
+# Mode state machine
+current_mode = "dashboard"
+previous_mode = None
+spotify_start_time = 0
+SPOTIFY_TIMEOUT = 6 * 3600
+NIGHT_START = int(getenv("NIGHT_START_HOUR") or "22")
+NIGHT_END = int(getenv("NIGHT_END_HOUR") or "6")
+
+def check_passcode_header(request):
+    passcode = request.headers.get("X-Passcode", "")
+    h = hashlib.new("sha256")
+    h.update(passcode.encode())
+    hex_str = "".join("{:02x}".format(b) for b in h.digest())
+    return hex_str == message_passcode_hash
+
+def resolve_mode():
+    global current_mode, spotify_start_time
+    if current_mode == "spotify":
+        if time.monotonic() - spotify_start_time < SPOTIFY_TIMEOUT:
+            return "spotify"
+        current_mode = "dashboard"
+    hour = time.localtime().tm_hour
+    if hour >= NIGHT_START or hour < NIGHT_END:
+        return "night"
+    return "dashboard"
+
+@server.route("/spotify", methods=["POST"])
+def post_spotify(request: Request):
+    global current_mode, spotify_start_time
+    if not check_passcode_header(request):
+        return Response(request, json.dumps({"error": "unauthorized"}), content_type="application/json", status=(401, "Unauthorized"))
+    body = request.body
+    print("[spotify] Received", len(body), "bytes")
+    try:
+        dashboard.update_album_art(body)
+        print("[spotify] Album art updated")
+        current_mode = "spotify"
+        spotify_start_time = time.monotonic()
+        return Response(request, json.dumps({"status": "ok", "mode": "spotify"}), content_type="application/json", status=(200, "OK"))
+    except Exception as e:
+        print("[spotify] ERROR:", type(e).__name__, e)
+        return Response(request, json.dumps({"error": str(e)}), content_type="application/json", status=(500, "Internal Server Error"))
+
+@server.route("/spotify", methods=["DELETE"])
+def delete_spotify(request: Request):
+    global current_mode
+    body = request.json()
+    if not check_passcode(body):
+        return Response(request, json.dumps({"error": "unauthorized"}), content_type="application/json", status=(401, "Unauthorized"))
+    current_mode = "dashboard"
+    return Response(request, json.dumps({"status": "ok", "mode": "dashboard"}), content_type="application/json", status=(200, "OK"))
+
+@server.route("/mode", methods=["GET"])
+def get_mode(request: Request):
+    mode = resolve_mode()
+    return Response(request, json.dumps({"mode": mode}), content_type="application/json", status=(200, "OK"))
+
 while True:
     try:
         server.poll()
     except OSError as e:
         print("[server] error:", e)
 
-    active = mq.get_active(time.time())
-    if active and (active["id"] != current_message_id or active["text"] != current_message_text):
-        dashboard.update_message(active["text"])
-        current_message_id = active["id"]
-        current_message_text = active["text"]
-    elif not active and current_message_id:
-        dashboard.update_message("")
-        current_message_id = None
-        current_message_text = None
+    mode = resolve_mode()
 
-    dashboard.tick()
+    # Handle mode transitions
+    if mode != previous_mode:
+        print("[mode]", previous_mode, "->", mode)
+        if mode == "dashboard":
+            display.root_group = dashboard.dashboard_group
+            display.brightness = 0.5
+        elif mode == "night":
+            display.root_group = dashboard.night_group
+            display.brightness = 0.05
+        elif mode == "spotify":
+            display.root_group = dashboard.spotify_group
+            display.brightness = 0.5
+        previous_mode = mode
+
+    # Only run dashboard logic when in dashboard mode
+    if mode == "dashboard":
+        active = mq.get_active(time.time())
+        if active and (active["id"] != current_message_id or active["text"] != current_message_text):
+            dashboard.update_message(active["text"])
+            current_message_id = active["id"]
+            current_message_text = active["text"]
+        elif not active and current_message_id:
+            dashboard.update_message("")
+            current_message_id = None
+            current_message_text = None
+
+        dashboard.tick()
+
+        if time.monotonic() - last_fetch > wait_time:
+            route = "510" if is_510_time() else "501"
+            if route != current_route:
+                dashboard.update_route(route)
+                current_route = route
+            fetch_and_update(ttc, dashboard, current_route)
+            last_fetch = time.monotonic()
+
+            if any(int(pred["seconds"]) < 60 for preds in ttc.preds.values() for pred in preds):
+                wait_time = 20
+            elif any(int(pred["minutes"]) <= 2 for preds in ttc.preds.values() for pred in preds):
+                wait_time = 30
+            else:
+                wait_time = 60
+
+        if time.monotonic() - last_weather_fetch > 300:  # every 5 min
+            weather.update_weather()
+            dashboard.update_weather(weather.icon, weather.temp_in_deg)
+            last_weather_fetch = time.monotonic()
+
     time.sleep(0.15)
-
-    if time.monotonic() - last_fetch > wait_time:
-        route = "510" if is_510_time() else "501"
-        if route != current_route:
-            dashboard.update_route(route)
-            current_route = route
-        fetch_and_update(ttc, dashboard, current_route)
-        last_fetch = time.monotonic()
-
-        if any(int(pred["seconds"]) < 60 for preds in ttc.preds.values() for pred in preds):
-            wait_time = 20
-        elif any(int(pred["minutes"]) <= 2 for preds in ttc.preds.values() for pred in preds):
-            wait_time = 30
-        else:
-            wait_time = 60
-
-    if time.monotonic() - last_weather_fetch > 300:  # every 5 min
-        weather.update_weather()
-        dashboard.update_weather(weather.icon, weather.temp_in_deg)
-        last_weather_fetch = time.monotonic()

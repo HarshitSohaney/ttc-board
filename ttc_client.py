@@ -23,8 +23,18 @@ class TTCClient:
             return
 
         self.preds[direction] = []
-        for pred in data["predictions"]["direction"]["prediction"]:
-            self.preds[direction].append({
-                "minutes": pred["minutes"],
-                "seconds": pred["seconds"]
-            })
+        try:
+            dir_data = data["predictions"]["direction"]
+            if isinstance(dir_data, list):
+                dir_data = dir_data[0]
+            preds = dir_data["prediction"]
+            if isinstance(preds, dict):
+                preds = [preds]
+            for pred in preds:
+                print("[ttc]", direction, type(pred), pred)
+                self.preds[direction].append({
+                    "minutes": pred["minutes"],
+                    "seconds": pred["seconds"]
+                })
+        except Exception as e:
+            print("[ttc] parse failed for", direction, ":", type(e).__name__, e)
