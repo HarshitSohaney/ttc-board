@@ -44,13 +44,21 @@ VIVID_WEIGHT = float(getenv("VIVID_WEIGHT", "1.0"))  # 0 = plain majority vote
 GAMMA = float(getenv("GAMMA", "1.6"))
 MAX_BRIGHTNESS = int(getenv("MAX_BRIGHTNESS", "160"))  # 0-255 cap on any channel
 BLACK_POINT = int(getenv("BLACK_POINT", "20"))  # colours no brighter than this stay black
+# MAX_BRIGHTNESS bounds the brightest pixel, not the light the whole panel emits:
+# a pale album lights every LED near the cap. When the mean channel value over
+# the whole image exceeds MEAN_BRIGHTNESS, every colour is dimmed by the same
+# factor to bring it back down. 0 disables this.
+MEAN_BRIGHTNESS = int(getenv("MEAN_BRIGHTNESS", "64"))
 PANEL_STEP = 16  # the Pico runs the panel at bit_depth=4: 16 levels per channel
 
 CACHE_PATH = ".spotify_token_cache"
 
 
-def correct_color(r, g, b):
-    """Map an sRGB colour onto the panel's usable brightness range, keeping its hue."""
+def correct_color(r, g, b, scale=1.0):
+    """Map an sRGB colour onto the panel's usable brightness range, keeping its hue.
+
+    scale (0-1) dims the whole range, for images that are bright overall.
+    """
     peak = max(r, g, b)
     if peak <= BLACK_POINT:
         return 0, 0, 0
@@ -58,10 +66,18 @@ def correct_color(r, g, b):
     # Pick the panel level for the brightest channel first, then place the
     # other channels relative to it. Rounding each channel on its own would
     # turn a dark warm grey into pure red at the lowest step.
-    level = round((t ** GAMMA) * MAX_BRIGHTNESS / PANEL_STEP)
+    level = round((t ** GAMMA) * MAX_BRIGHTNESS * scale / PANEL_STEP)
     if level == 0:
         return 0, 0, 0
     return tuple(min(round(c / peak * level) * PANEL_STEP, 255) for c in (r, g, b))
+
+
+def exposure_scale(corrected, pixels):
+    """Factor (<= 1) that brings the image's mean panel brightness down to MEAN_BRIGHTNESS."""
+    mean = sum(sum(corrected[i]) for i in pixels) / (3.0 * len(pixels))
+    if MEAN_BRIGHTNESS <= 0 or mean <= MEAN_BRIGHTNESS:
+        return 1.0
+    return MEAN_BRIGHTNESS / mean
 
 
 def vividness(rgb):
@@ -86,6 +102,9 @@ def quantize_for_panel(img):
         src = q.getpalette()
         pixels = list(q.getdata())
         corrected = {i: correct_color(*src[i * 3:i * 3 + 3]) for i in set(pixels)}
+        scale = exposure_scale(corrected, pixels)
+        if scale < 1.0:
+            corrected = {i: correct_color(*src[i * 3:i * 3 + 3], scale=scale) for i in corrected}
         if len(set(corrected.values())) >= PALETTE_COLORS or n >= 256:
             break
         n = min(256, n * 2)
