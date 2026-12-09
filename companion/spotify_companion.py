@@ -29,8 +29,70 @@ SPOTIFY_REDIRECT_URI = getenv("SPOTIFY_REDIRECT_URI", "http://localhost:8888/cal
 PICO_HOST = getenv("PICO_HOST")  # e.g. http://192.168.1.100
 PICO_PASSCODE = getenv("PICO_PASSCODE")
 POLL_INTERVAL = int(getenv("POLL_INTERVAL", "5"))
+# Pixel-art rendering. The art is reduced to a small palette, then drawn as a
+# grid of BLOCK_SIZE x BLOCK_SIZE blocks, each filled with the most important
+# colour in that region: the most common one, with vivid colours given extra
+# weight so a bright feature isn't swallowed by a dark background.
+# BLOCK_SIZE=8 gives an 8x8 grid; lower it (4, 2, 1) for more detail.
+BLOCK_SIZE = int(getenv("BLOCK_SIZE", "8"))
+PALETTE_COLORS = int(getenv("PALETTE_COLORS", "16"))
+VIVID_WEIGHT = float(getenv("VIVID_WEIGHT", "1.0"))  # 0 = plain majority vote
+
+# LED matrices are linear emitters, so sRGB values look blown out and washed
+# towards white. Each colour's brightness is gamma-curved and capped, and all
+# three channels are scaled by the same factor so hue and saturation survive.
+GAMMA = float(getenv("GAMMA", "1.6"))
+MAX_BRIGHTNESS = int(getenv("MAX_BRIGHTNESS", "160"))  # 0-255 cap on any channel
+BLACK_POINT = int(getenv("BLACK_POINT", "20"))  # colours no brighter than this stay black
+PANEL_STEP = 16  # the Pico runs the panel at bit_depth=4: 16 levels per channel
 
 CACHE_PATH = ".spotify_token_cache"
+
+
+def correct_color(r, g, b):
+    """Map an sRGB colour onto the panel's usable brightness range, keeping its hue."""
+    peak = max(r, g, b)
+    if peak <= BLACK_POINT:
+        return 0, 0, 0
+    t = (peak - BLACK_POINT) / (255.0 - BLACK_POINT)
+    # Pick the panel level for the brightest channel first, then place the
+    # other channels relative to it. Rounding each channel on its own would
+    # turn a dark warm grey into pure red at the lowest step.
+    level = round((t ** GAMMA) * MAX_BRIGHTNESS / PANEL_STEP)
+    if level == 0:
+        return 0, 0, 0
+    return tuple(min(round(c / peak * level) * PANEL_STEP, 255) for c in (r, g, b))
+
+
+def vividness(rgb):
+    """0 for black/grey, up to 1 for a bright saturated colour."""
+    peak = max(rgb)
+    if peak == 0:
+        return 0.0
+    return (peak - min(rgb)) / 255.0
+
+
+def pixelate(img):
+    """Return a 64x64 'P' image: a BLOCK_SIZE grid of dominant colours."""
+    img = img.resize((64, 64), Image.LANCZOS)
+    # MAXCOVERAGE keeps small distinct colours that median cut would merge away.
+    img = img.quantize(colors=PALETTE_COLORS, method=Image.Quantize.MAXCOVERAGE, dither=Image.Dither.NONE)
+    if BLOCK_SIZE <= 1:
+        return img
+    palette = img.getpalette()
+    weight = [1.0 + VIVID_WEIGHT * vividness(palette[i * 3:i * 3 + 3]) for i in range(len(palette) // 3)]
+    px = img.load()
+    for by in range(0, 64, BLOCK_SIZE):
+        for bx in range(0, 64, BLOCK_SIZE):
+            counts = {}
+            for y in range(by, by + BLOCK_SIZE):
+                for x in range(bx, bx + BLOCK_SIZE):
+                    counts[px[x, y]] = counts.get(px[x, y], 0) + 1
+            dominant = max(counts, key=lambda i: counts[i] * weight[i])
+            for y in range(by, by + BLOCK_SIZE):
+                for x in range(bx, bx + BLOCK_SIZE):
+                    px[x, y] = dominant
+    return img
 
 
 def build_indexed_bmp(img):
@@ -38,10 +100,10 @@ def build_indexed_bmp(img):
 
     Returns bytes compatible with displayio on the Pico (8-bit indexed BMP).
     """
-    img = img.resize((64, 64), Image.LANCZOS)
-    img = img.quantize(colors=256)
+    img = pixelate(img)
 
     palette = img.getpalette()  # flat list [R, G, B, R, G, B, ...]
+    palette += [0] * (256 * 3 - len(palette))  # pad if fewer than 256 colors
     pixels = list(img.getdata())
 
     # BMP header constants
@@ -75,9 +137,7 @@ def build_indexed_bmp(img):
 
     # Palette (BGRA)
     for i in range(256):
-        r = palette[i * 3]
-        g = palette[i * 3 + 1]
-        b = palette[i * 3 + 2]
+        r, g, b = correct_color(palette[i * 3], palette[i * 3 + 1], palette[i * 3 + 2])
         buf.write(struct.pack("BBBB", b, g, r, 0))
 
     # Pixel data (bottom-up, 1 byte per pixel)
