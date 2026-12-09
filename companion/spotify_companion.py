@@ -72,11 +72,44 @@ def vividness(rgb):
     return (peak - min(rgb)) / 255.0
 
 
+def quantize_for_panel(img):
+    """Return a 'P' image whose palette is PALETTE_COLORS distinct, panel-corrected colours.
+
+    Quantizing in sRGB and correcting afterwards lets several source colours land
+    on the same panel colour, wasting palette slots on duplicates. So quantize with
+    more colours until PALETTE_COLORS distinct ones survive correction, then merge
+    the rarest extras into their nearest kept colour.
+    """
+    n = PALETTE_COLORS
+    while True:
+        q = img.quantize(colors=n, method=Image.Quantize.MAXCOVERAGE, dither=Image.Dither.NONE)
+        src = q.getpalette()
+        pixels = list(q.getdata())
+        corrected = {i: correct_color(*src[i * 3:i * 3 + 3]) for i in set(pixels)}
+        if len(set(corrected.values())) >= PALETTE_COLORS or n >= 256:
+            break
+        n = min(256, n * 2)
+
+    usage = {}
+    for i in pixels:
+        usage[corrected[i]] = usage.get(corrected[i], 0) + 1
+    keep = sorted(usage, key=usage.get, reverse=True)[:PALETTE_COLORS]
+
+    def nearest(c):
+        return min(keep, key=lambda k: sum((a - b) ** 2 for a, b in zip(c, k)))
+
+    index = {c: keep.index(c if c in keep else nearest(c)) for c in usage}
+    out = Image.new("P", q.size)
+    out.putpalette([v for c in keep for v in c])
+    out.putdata([index[corrected[i]] for i in pixels])
+    return out
+
+
 def pixelate(img):
-    """Return a 64x64 'P' image: a BLOCK_SIZE grid of dominant colours."""
+    """Return a 64x64 'P' image: a BLOCK_SIZE grid of dominant panel colours."""
     img = img.resize((64, 64), Image.LANCZOS)
     # MAXCOVERAGE keeps small distinct colours that median cut would merge away.
-    img = img.quantize(colors=PALETTE_COLORS, method=Image.Quantize.MAXCOVERAGE, dither=Image.Dither.NONE)
+    img = quantize_for_panel(img)
     if BLOCK_SIZE <= 1:
         return img
     palette = img.getpalette()
@@ -102,7 +135,7 @@ def build_indexed_bmp(img):
     """
     img = pixelate(img)
 
-    palette = img.getpalette()  # flat list [R, G, B, R, G, B, ...]
+    palette = img.getpalette()  # flat list [R, G, B, R, G, B, ...], already panel-corrected
     palette += [0] * (256 * 3 - len(palette))  # pad if fewer than 256 colors
     pixels = list(img.getdata())
 
@@ -137,7 +170,7 @@ def build_indexed_bmp(img):
 
     # Palette (BGRA)
     for i in range(256):
-        r, g, b = correct_color(palette[i * 3], palette[i * 3 + 1], palette[i * 3 + 2])
+        r, g, b = palette[i * 3], palette[i * 3 + 1], palette[i * 3 + 2]
         buf.write(struct.pack("BBBB", b, g, r, 0))
 
     # Pixel data (bottom-up, 1 byte per pixel)
